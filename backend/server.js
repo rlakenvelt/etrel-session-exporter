@@ -431,6 +431,62 @@ const createDeclarationPdf = ({
     });
 };
 
+const PRICE_HISTORY_URL = 'https://jeroen.nl/dynamische-energie/stroom/prijzen/historisch';
+
+// Scrapes the daily average price ("Gemiddeld" column, in cents incl. taxes) for every day in the given month
+const fetchDailyAveragePrices = async (monthStart) => {
+    const from = monthStart.clone().startOf('month');
+    const today = moment().startOf('day');
+    const lastDayOfMonth = monthStart.clone().endOf('month').startOf('day');
+    const to = moment.min(lastDayOfMonth, today);
+
+    if (to.isBefore(from)) {
+        throw new Error('Requested month lies in the future');
+    }
+
+    const response = await axios.get(PRICE_HISTORY_URL, {
+        params: { van: from.format('YYYY-MM-DD'), tot: to.format('YYYY-MM-DD') },
+        headers: { 'User-Agent': 'Mozilla/5.0 (etrel-session-exporter)' },
+        responseType: 'text'
+    });
+
+    const tbody = /<tbody>([\s\S]*?)<\/tbody>/.exec(response.data)?.[1] ?? '';
+    const rows = tbody.match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
+
+    return rows.map((row) => {
+        const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+        const averageCell = cells[1] ?? '';
+        const value = /(\d+(?:,\d+)?)\s*cent/.exec(averageCell)?.[1];
+        return value ? Number(value.replace(',', '.')) : Number.NaN;
+    }).filter(Number.isFinite);
+};
+
+app.get('/api/kwh-price', async (req, res) => {
+    const month = moment(req.query.month, ['YYYY-MM', 'YYYY-MM-DD'], true);
+
+    if (!month.isValid()) {
+        return res.status(400).json({ error: 'Query parameter "month" must be formatted as YYYY-MM' });
+    }
+
+    try {
+        const dailyPrices = await fetchDailyAveragePrices(month);
+
+        if (dailyPrices.length === 0) {
+            throw new Error('No prices found on price history page');
+        }
+
+        const averageCents = dailyPrices.reduce((sum, price) => sum + price, 0) / dailyPrices.length;
+        res.json({
+            month: month.format('YYYY-MM'),
+            days: dailyPrices.length,
+            kwhPrice: Number((averageCents / 100).toFixed(2))
+        });
+    } catch (error) {
+        console.error('Error fetching kWh price:', error.message);
+        res.status(502).json({ error: 'Failed to fetch kWh price', details: error.message });
+    }
+});
+
 app.post('/api/sessions/download', async (req, res) => {
     const {
         startDate,

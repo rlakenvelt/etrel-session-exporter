@@ -11,7 +11,7 @@ export class AppComponent {
   endDate: string;
   userId: string = '';
   password: string = '';
-  kwhPrice: number = 0.25;
+  kwhPrice: number | null = null;
   declarationDate: string;
 
   constructor(private readonly http: HttpClient) {
@@ -22,6 +22,31 @@ export class AppComponent {
     this.startDate = firstDayPrevMonth.toISOString().slice(0, 10);
     this.endDate = lastDayPrevMonth.toISOString().slice(0, 10);
     this.declarationDate = now.toISOString().slice(0, 10);
+    this.loadKwhPrice();
+  }
+
+  onStartDateChange(value: string) {
+    const previousMonth = this.startDate?.slice(0, 7);
+    this.startDate = value;
+    if (value?.slice(0, 7) !== previousMonth) {
+      this.loadKwhPrice();
+    }
+  }
+
+  loadKwhPrice() {
+    const month = this.startDate?.slice(0, 7);
+    this.kwhPrice = null;
+    if (!month) {
+      return;
+    }
+
+    this.http.get<{ kwhPrice: number }>('http://localhost:3000/api/kwh-price', { params: { month } })
+      .subscribe({
+        next: ({ kwhPrice }) => {
+          this.kwhPrice = Number.isFinite(kwhPrice) ? Math.round(kwhPrice * 100) / 100 : null;
+        },
+        error: (error) => console.error('Failed to fetch kWh price', error)
+      });
   }
 
   private buildDownloadFileName(): string {

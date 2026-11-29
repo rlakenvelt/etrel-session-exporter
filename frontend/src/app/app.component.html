@@ -5,7 +5,8 @@
     <input 
       type="date" 
       id="startDate" 
-      [(ngModel)]="startDate" 
+      [ngModel]="startDate"
+      (ngModelChange)="onStartDateChange($event)"
       class="form-control">
   </div>
   <div class="form-group">
@@ -36,7 +37,9 @@
     <label for="kwhPrice">kWh price:</label>
     <input 
       type="number" 
+      step="0.01"
       id="kwhPrice" 
+      placeholder="unknown"
       [(ngModel)]="kwhPrice" 
       class="form-control">
   </div>
@@ -50,7 +53,7 @@
   </div>
   <button 
     (click)="downloadSessions()" 
-    [disabled]="!startDate || !endDate"
+    [disabled]="!startDate || !endDate || kwhPrice == null"
     class="download-btn">
     Download Declaration PDF
   </button>
