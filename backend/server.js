@@ -259,6 +259,7 @@ const createDeclarationPdf = ({
     declarationDate,
     description1,
     description2,
+    description3,
     payoutAmount,
     sessions,
     effectiveTariff
@@ -276,7 +277,7 @@ const createDeclarationPdf = ({
             width: 487,
             tableTop: 249.5
         };
-        const columns = [123.5, 283.8, 79.7];
+        const columns = [123.5, 263.5, 100];
         const xPositions = [
             page.left,
             page.left + columns[0],
@@ -403,9 +404,18 @@ const createDeclarationPdf = ({
             });
         }
 
+        if (description3) {
+            drawPdfCell(document, xPositions[1], rowTops[itemStartRow + 2], columns[1], rowHeights[itemStartRow + 2], {
+                text: description3,
+                fontSize: 12
+            });
+        }
+
         for (let rowIndex = itemStartRow + 1; rowIndex <= itemEndRow; rowIndex += 1) {
             drawPdfCell(document, xPositions[0], rowTops[rowIndex], columns[0], rowHeights[rowIndex], {});
-            if (!(description2 && rowIndex === itemStartRow + 1)) {
+            const hasDescription = (description2 && rowIndex === itemStartRow + 1)
+                || (description3 && rowIndex === itemStartRow + 2);
+            if (!hasDescription) {
                 drawPdfCell(document, xPositions[1], rowTops[rowIndex], columns[1], rowHeights[rowIndex], {});
             }
             drawPdfCell(document, xPositions[2], rowTops[rowIndex], columns[2], rowHeights[rowIndex], {});
@@ -554,6 +564,7 @@ app.post('/api/sessions/download', async (req, res) => {
             declarationDate: declarationDate || moment().format('YYYY-MM-DD'),
             description1: declarationDescription1,
             description2: declarationDescription2,
+            description3: 'Gemiddeld dynamisch tarief vanaf jeroen.nl',
             payoutAmount,
             sessions: allSessions,
             effectiveTariff
