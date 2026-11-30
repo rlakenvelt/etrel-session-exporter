@@ -259,10 +259,10 @@ const createDeclarationPdf = ({
     declarationDate,
     description1,
     description2,
-    description3,
     payoutAmount,
     sessions,
-    effectiveTariff
+    effectiveTariff,
+    priceSpecification
 }) => {
     return new Promise((resolve, reject) => {
         const document = new PDFDocument({ margin: 0, size: 'A4' });
@@ -404,17 +404,9 @@ const createDeclarationPdf = ({
             });
         }
 
-        if (description3) {
-            drawPdfCell(document, xPositions[1], rowTops[itemStartRow + 2], columns[1], rowHeights[itemStartRow + 2], {
-                text: description3,
-                fontSize: 12
-            });
-        }
-
         for (let rowIndex = itemStartRow + 1; rowIndex <= itemEndRow; rowIndex += 1) {
             drawPdfCell(document, xPositions[0], rowTops[rowIndex], columns[0], rowHeights[rowIndex], {});
-            const hasDescription = (description2 && rowIndex === itemStartRow + 1)
-                || (description3 && rowIndex === itemStartRow + 2);
+            const hasDescription = description2 && rowIndex === itemStartRow + 1;
             if (!hasDescription) {
                 drawPdfCell(document, xPositions[1], rowTops[rowIndex], columns[1], rowHeights[rowIndex], {});
             }
@@ -437,22 +429,53 @@ const createDeclarationPdf = ({
 
         addSessionOverviewPages(document, sessions, effectiveTariff);
 
+        if (priceSpecification) {
+            addPriceSpecificationPages(document, { ...priceSpecification, effectiveTariff });
+        }
+
         document.end();
     });
 };
 
 const PRICE_HISTORY_URL = 'https://jeroen.nl/dynamische-energie/stroom/prijzen/historisch';
+const DUTCH_MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
 
-// Scrapes the daily average price ("Gemiddeld" column, in cents incl. taxes) for every day in the given month
-const fetchDailyAveragePrices = async (monthStart) => {
-    const from = monthStart.clone().startOf('month');
-    const today = moment().startOf('day');
-    const lastDayOfMonth = monthStart.clone().endOf('month').startOf('day');
-    const to = moment.min(lastDayOfMonth, today);
+const resolvePriceRange = (startDate, endDate) => {
+    const from = moment(startDate, 'YYYY-MM-DD', true);
+    const requestedTo = moment(endDate, 'YYYY-MM-DD', true);
 
-    if (to.isBefore(from)) {
-        throw new Error('Requested month lies in the future');
+    if (!from.isValid() || !requestedTo.isValid()) {
+        throw new Error('startDate and endDate must be formatted as YYYY-MM-DD');
     }
+
+    const to = moment.min(requestedTo, moment().startOf('day'));
+    if (to.isBefore(from)) {
+        throw new Error('Requested date range lies in the future or is empty');
+    }
+
+    return { from, to };
+};
+
+// Row labels look like "Zaterdag 3 oktober" (no year), so the year is derived from the requested range
+const parseDayLabel = (label, from, to) => {
+    const match = /(\d{1,2})\s+([a-z]+)/i.exec(label);
+    const monthIndex = DUTCH_MONTHS.indexOf(match?.[2]?.toLowerCase());
+    if (!match || monthIndex === -1) {
+        return null;
+    }
+
+    for (let year = from.year(); year <= to.year(); year++) {
+        const date = moment({ year, month: monthIndex, date: Number(match[1]) });
+        if (date.isValid() && date.isBetween(from, to, 'day', '[]')) {
+            return date;
+        }
+    }
+    return null;
+};
+
+// Scrapes the daily average price ("Gemiddeld" column, in cents incl. taxes) for every day in the range
+const fetchDailyAveragePrices = async (startDate, endDate) => {
+    const { from, to } = resolvePriceRange(startDate, endDate);
 
     const response = await axios.get(PRICE_HISTORY_URL, {
         params: { van: from.format('YYYY-MM-DD'), tot: to.format('YYYY-MM-DD') },
@@ -463,33 +486,92 @@ const fetchDailyAveragePrices = async (monthStart) => {
     const tbody = /<tbody>([\s\S]*?)<\/tbody>/.exec(response.data)?.[1] ?? '';
     const rows = tbody.match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
 
-    return rows.map((row) => {
+    const dailyPrices = rows.map((row) => {
+        const label = /<th[^>]*>([\s\S]*?)<\/th>/.exec(row)?.[1]?.trim() ?? '';
         const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
-        const averageCell = cells[1] ?? '';
-        const value = /(\d+(?:,\d+)?)\s*cent/.exec(averageCell)?.[1];
-        return value ? Number(value.replace(',', '.')) : Number.NaN;
-    }).filter(Number.isFinite);
+        const value = /(\d+(?:,\d+)?)\s*cent/.exec(cells[1] ?? '')?.[1];
+        return {
+            date: parseDayLabel(label, from, to),
+            cents: value ? Number(value.replace(',', '.')) : Number.NaN
+        };
+    }).filter(({ date, cents }) => date && Number.isFinite(cents));
+
+    if (dailyPrices.length === 0) {
+        throw new Error('No prices found on price history page');
+    }
+
+    return dailyPrices.sort((left, right) => left.date.valueOf() - right.date.valueOf());
+};
+
+const averageKwhPrice = (dailyPrices) => {
+    const averageCents = dailyPrices.reduce((sum, { cents }) => sum + cents, 0) / dailyPrices.length;
+    return { averageCents, kwhPrice: Number((averageCents / 100).toFixed(2)) };
+};
+
+const addPriceSpecificationPages = (document, { dailyPrices, startDate, endDate, effectiveTariff }) => {
+    const { averageCents, kwhPrice } = averageKwhPrice(dailyPrices);
+    const layout = { left: 54, top: 72, rowHeight: 16, bottom: 790, columns: [240, 247] };
+    const tableWidth = layout.columns[0] + layout.columns[1];
+    const formatPeriodDate = (value) => moment(value).format('DD-MM-YYYY');
+
+    const drawRow = (y, cells, bold = false) => {
+        drawPdfCell(document, layout.left, y, layout.columns[0], layout.rowHeight, { text: cells[0], bold, fontSize: 10, topPadding: 3 });
+        drawPdfCell(document, layout.left + layout.columns[0], y, layout.columns[1], layout.rowHeight, { text: cells[1], bold, fontSize: 10, align: 'right', topPadding: 3 });
+    };
+
+    const startPage = () => {
+        document.addPage({ margin: 0, size: 'A4' });
+        document.lineWidth(0.6).strokeColor('#808080').fillColor('#000000');
+        document.font('Helvetica-Bold').fontSize(16).text('Specificatie kWh-tarief', layout.left, layout.top, { width: tableWidth });
+        document.font('Helvetica').fontSize(10).text(
+            `Gemiddelde dagprijs stroom (incl. belastingen) over de periode ${formatPeriodDate(startDate)} t/m ${formatPeriodDate(endDate)}. Bron: ${PRICE_HISTORY_URL}`,
+            layout.left, layout.top + 26, { width: tableWidth }
+        );
+        const headerY = layout.top + 66;
+        drawRow(headerY, ['Datum', 'Gemiddelde prijs (cent/kWh)'], true);
+        return headerY + layout.rowHeight;
+    };
+
+    let y = startPage();
+    dailyPrices.forEach(({ date, cents }) => {
+        if (y + layout.rowHeight > layout.bottom) {
+            y = startPage();
+        }
+        drawRow(y, [date.locale('nl').format('dddd D MMMM YYYY'), formatDecimal(cents, 2, 2)]);
+        y += layout.rowHeight;
+    });
+
+    const summaryRows = [
+        [`Gemiddelde over ${dailyPrices.length} dagen (cent/kWh)`, formatDecimal(averageCents, 2, 2)],
+        ['Berekend tarief (EUR/kWh, afgerond)', formatDecimal(kwhPrice, 2, 2)],
+        ['Gehanteerd tarief declaratie (EUR/kWh)', formatDecimal(effectiveTariff, 2, 2)]
+    ];
+    if (y + layout.rowHeight * (summaryRows.length + 1) > layout.bottom) {
+        y = startPage();
+    }
+    y += layout.rowHeight;
+    summaryRows.forEach((cells) => {
+        drawRow(y, cells, true);
+        y += layout.rowHeight;
+    });
 };
 
 app.get('/api/kwh-price', async (req, res) => {
-    const month = moment(req.query.month, ['YYYY-MM', 'YYYY-MM-DD'], true);
+    const { startDate, endDate } = req.query;
 
-    if (!month.isValid()) {
-        return res.status(400).json({ error: 'Query parameter "month" must be formatted as YYYY-MM' });
+    try {
+        resolvePriceRange(startDate, endDate);
+    } catch (error) {
+        return res.status(400).json({ error: error.message });
     }
 
     try {
-        const dailyPrices = await fetchDailyAveragePrices(month);
-
-        if (dailyPrices.length === 0) {
-            throw new Error('No prices found on price history page');
-        }
-
-        const averageCents = dailyPrices.reduce((sum, price) => sum + price, 0) / dailyPrices.length;
+        const dailyPrices = await fetchDailyAveragePrices(startDate, endDate);
         res.json({
-            month: month.format('YYYY-MM'),
+            startDate,
+            endDate,
             days: dailyPrices.length,
-            kwhPrice: Number((averageCents / 100).toFixed(2))
+            kwhPrice: averageKwhPrice(dailyPrices).kwhPrice
         });
     } catch (error) {
         console.error('Error fetching kWh price:', error.message);
@@ -557,6 +639,17 @@ app.post('/api/sessions/download', async (req, res) => {
         const declarationDescription1 = `Laadpaal ${declarationDefaults.homeAddress || ''}`;
         const declarationDescription2 = `${descriptionMonth}, ${formatDecimal(totalEnergyConsumed, 1)} kWh à ${formatDecimal(effectiveTariff, 2)}`;
 
+        let priceSpecification = null;
+        try {
+            priceSpecification = {
+                dailyPrices: await fetchDailyAveragePrices(startDate, endDate),
+                startDate,
+                endDate
+            };
+        } catch (error) {
+            console.error('Skipping price specification page:', error.message);
+        }
+
         const declarationPdfBuffer = await createDeclarationPdf({
             employeeName: declarationDefaults.employeeName,
             city: declarationDefaults.city,
@@ -564,10 +657,10 @@ app.post('/api/sessions/download', async (req, res) => {
             declarationDate: declarationDate || moment().format('YYYY-MM-DD'),
             description1: declarationDescription1,
             description2: declarationDescription2,
-            description3: 'Gemiddeld dynamisch tarief vanaf jeroen.nl',
             payoutAmount,
             sessions: allSessions,
-            effectiveTariff
+            effectiveTariff,
+            priceSpecification
         });
 
         res.setHeader('Content-Type', 'application/pdf');

@@ -15,6 +15,7 @@ export class AppComponent {
   declarationDate: string;
   priceFetched = false;
   loadingPrice = false;
+  private typingDate = false;
 
   constructor(private readonly http: HttpClient) {
     // Set startDate and endDate to first and last day of previous month
@@ -31,20 +32,45 @@ export class AppComponent {
     this.priceFetched = false;
   }
 
+  // Distinguishes keyboard entry from calendar picks, so typing a date doesn't jump away mid-entry
+  onDateKeydown() {
+    this.typingDate = true;
+  }
+
+  onDatePointerDown() {
+    this.typingDate = false;
+  }
+
+  onDatePicked(input: HTMLInputElement, next?: HTMLInputElement) {
+    if (this.typingDate) {
+      return;
+    }
+    input.blur();
+    if (next) {
+      next.focus();
+      try {
+        next.showPicker();
+      } catch {
+        // showPicker is unsupported or not allowed without a user gesture; focus alone is fine
+      }
+    }
+  }
+
   onEndDateChange(value: string) {
     this.endDate = value;
     this.priceFetched = false;
   }
 
   loadKwhPrice() {
-    const month = this.startDate?.slice(0, 7);
     this.priceFetched = false;
-    if (!month) {
+    if (!this.startDate || !this.endDate) {
       return;
     }
 
     this.loadingPrice = true;
-    this.http.get<{ kwhPrice: number }>('http://localhost:3000/api/kwh-price', { params: { month } })
+    this.http.get<{ kwhPrice: number }>('http://localhost:3000/api/kwh-price', {
+      params: { startDate: this.startDate, endDate: this.endDate }
+    })
       .subscribe({
         next: ({ kwhPrice }) => {
           this.loadingPrice = false;

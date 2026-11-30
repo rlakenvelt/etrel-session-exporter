@@ -5,8 +5,12 @@
     <input 
       type="date" 
       id="startDate" 
+      #startDateInput
       [ngModel]="startDate"
       (ngModelChange)="onStartDateChange($event)"
+      (keydown)="onDateKeydown()"
+      (pointerdown)="onDatePointerDown()"
+      (change)="onDatePicked(startDateInput, endDateInput)"
       class="form-control">
   </div>
   <div class="form-group">
@@ -14,8 +18,12 @@
     <input 
       type="date" 
       id="endDate" 
+      #endDateInput
       [ngModel]="endDate"
       (ngModelChange)="onEndDateChange($event)"
+      (keydown)="onDateKeydown()"
+      (pointerdown)="onDatePointerDown()"
+      (change)="onDatePicked(endDateInput)"
       class="form-control">
   </div>
   <div class="form-group">
@@ -47,7 +55,7 @@
       <button
         type="button"
         (click)="loadKwhPrice()"
-        [disabled]="!startDate || loadingPrice"
+        [disabled]="!startDate || !endDate || loadingPrice"
         class="price-btn">
         {{ loadingPrice ? 'Loading...' : 'Get price' }}
       </button>
@@ -58,7 +66,11 @@
     <input
       type="date"
       id="declarationDate"
+      #declarationDateInput
       [(ngModel)]="declarationDate"
+      (keydown)="onDateKeydown()"
+      (pointerdown)="onDatePointerDown()"
+      (change)="onDatePicked(declarationDateInput)"
       class="form-control">
   </div>
   <button 
