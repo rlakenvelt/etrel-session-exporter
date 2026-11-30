@@ -14,7 +14,8 @@
     <input 
       type="date" 
       id="endDate" 
-      [(ngModel)]="endDate" 
+      [ngModel]="endDate"
+      (ngModelChange)="onEndDateChange($event)"
       class="form-control">
   </div>
   <div class="form-group">
@@ -35,13 +36,22 @@
   </div>
   <div class="form-group">
     <label for="kwhPrice">kWh price:</label>
-    <input 
-      type="number" 
-      step="0.01"
-      id="kwhPrice" 
-      placeholder="unknown"
-      [(ngModel)]="kwhPrice" 
-      class="form-control">
+    <div class="input-row">
+      <input 
+        type="number" 
+        step="0.01"
+        id="kwhPrice" 
+        placeholder="unknown"
+        [(ngModel)]="kwhPrice" 
+        class="form-control">
+      <button
+        type="button"
+        (click)="loadKwhPrice()"
+        [disabled]="!startDate || loadingPrice"
+        class="price-btn">
+        {{ loadingPrice ? 'Loading...' : 'Get price' }}
+      </button>
+    </div>
   </div>
   <div class="form-group">
     <label for="declarationDate">Declaration date:</label>
@@ -53,7 +63,7 @@
   </div>
   <button 
     (click)="downloadSessions()" 
-    [disabled]="!startDate || !endDate || kwhPrice == null"
+    [disabled]="!startDate || !endDate || kwhPrice == null || !priceFetched"
     class="download-btn">
     Download Declaration PDF
   </button>
